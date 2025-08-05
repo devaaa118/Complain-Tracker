@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
@@ -16,7 +16,10 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
-import { FileText, Loader2 } from "lucide-react";
+import { FileText, Loader2, AlertCircle, Wifi, WifiOff } from "lucide-react";
+import { signInWithEmailAndPassword } from "firebase/auth";
+import { auth, db } from "@/firebaseConfig";
+import { doc, getDoc } from "firebase/firestore";
 
 
 const formSchema = z.object({
@@ -27,14 +30,29 @@ const formSchema = z.object({
 type FormValues = z.infer<typeof formSchema>;
 
 const StudentSignIn = () => {
-  const { signIn, signOut } = useAuth();
+  const { signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
   
   // Get the redirect path from location state or default to dashboard
   const from = location.state?.from || "/dashboard";
+
+  // Monitor network status
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -47,20 +65,134 @@ const StudentSignIn = () => {
   const onSubmit = async (values: FormValues) => {
     setIsSubmitting(true);
     setError("");
-    
+
+    // Check if offline
+    if (isOffline) {
+      setError("You appear to be offline. Please check your internet connection and try again.");
+      setIsSubmitting(false);
+      return;
+    }
+
     try {
-      const success = await signIn(values.email, values.password);
-      
-      if (success) {
-        // Check if the signed in user is a student
-        if (!values.email.includes('admin')) {
-          navigate(from);
+      // Sign in with Firebase Authentication
+      const userCredential = await signInWithEmailAndPassword(auth, values.email, values.password);
+      const user = userCredential.user;
+
+      try {
+        // Fetch user role from Firestore to verify they're a student
+        const userDoc = await getDoc(doc(db, "users", user.uid));
+        if (userDoc.exists()) {
+          const userData = userDoc.data();
+          
+          // Check if user is trying to access student portal as admin
+          if (userData.role === "admin") {
+            setError("Administrator accounts should use the admin login page for enhanced security.");
+            setTimeout(() => {
+              signOut();
+            }, 2000);
+            return;
+          }
+          
+          // Verify student role
+          if (userData.role === "student") {
+            console.log("Student signed in:", user.email);
+            navigate(from, { replace: true });
+          } else {
+            setError("Your account does not have student access privileges. Please contact support if you believe this is an error.");
+            setTimeout(() => {
+              signOut();
+            }, 2000);
+          }
         } else {
-          setError("Please use the admin login page for administrator access.");
+          setError("User profile not found. Please contact support or try creating a new account.");
           setTimeout(() => {
             signOut();
-          }, 1000);
+          }, 2000);
         }
+      } catch (firestoreError: any) {
+        console.error("Firestore error during student verification:", firestoreError);
+        
+        // Handle Firestore-specific errors
+        if (firestoreError.code === 'unavailable' || 
+            firestoreError.message?.includes('client is offline') ||
+            firestoreError.message?.includes('network')) {
+          setError("Unable to verify student access - you appear to be offline. Please check your internet connection and try again.");
+        } else if (firestoreError.code === 'permission-denied') {
+          setError("Unable to access student records. Please contact support if this persists.");
+        } else {
+          setError("Failed to verify student access. Please try again or contact support.");
+        }
+        
+        // Sign out the user since we couldn't verify their student status
+        setTimeout(() => {
+          signOut();
+        }, 2000);
+      }
+    } catch (error: any) {
+      console.error("Student sign-in error:", error.code, error.message);
+      
+      // Handle different authentication errors with user-friendly messages
+      switch (error.code) {
+        case "auth/user-not-found":
+          setError("No student account found with this email address. Please check your email or sign up for a new account.");
+          break;
+        
+        case "auth/wrong-password":
+          setError("Incorrect password. Please check your password and try again.");
+          break;
+        
+        case "auth/too-many-requests":
+          setError("Too many failed login attempts. Please wait 15 minutes before trying again, or reset your password.");
+          break;
+        
+        case "auth/invalid-email":
+          setError("Please enter a valid email address in the correct format (e.g., student@college.edu).");
+          break;
+        
+        case "auth/user-disabled":
+          setError("This student account has been temporarily disabled. Please contact support for assistance.");
+          break;
+        
+        case "auth/invalid-credential":
+          setError("Invalid login credentials. Please check your email and password and try again.");
+          break;
+        
+        case "auth/network-request-failed":
+          setError("Network connection failed. Please check your internet connection and try again.");
+          break;
+        
+        case "auth/timeout":
+          setError("Login request timed out. Please check your connection and try again.");
+          break;
+        
+        case "auth/quota-exceeded":
+          setError("Too many requests. Please wait a moment and try again.");
+          break;
+          
+        case "auth/app-not-authorized":
+          setError("Application not authorized. Please contact support.");
+          break;
+          
+        case "auth/operation-not-allowed":
+          setError("Email/password sign-in is not enabled. Please contact support.");
+          break;
+          
+        case "auth/weak-password":
+          setError("Password is too weak. Please choose a stronger password.");
+          break;
+          
+        // Handle offline/network connectivity issues
+        default:
+          if (error.message?.includes('offline') || 
+              error.message?.includes('network') ||
+              error.code === 'unavailable') {
+            setError("Unable to connect to login services. Please check your internet connection and try again.");
+          } else if (error.message?.includes('timeout')) {
+            setError("Login request timed out. Please try again.");
+          } else {
+            setError("An unexpected error occurred during sign-in. Please try again or contact support if the problem persists.");
+          }
+          break;
       }
     } finally {
       setIsSubmitting(false);
@@ -101,9 +233,36 @@ const StudentSignIn = () => {
           <div className="glass-card p-8 rounded-xl">
             <h2 className="text-2xl font-bold mb-6 hidden md:block">Student Sign In</h2>
             
-            {error && <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4" role="alert">
-              <p>{error}</p>
-            </div>}
+            {/* Network Status Indicator */}
+            {isOffline && (
+              <div className="bg-yellow-100 border border-yellow-400 text-yellow-800 px-4 py-3 rounded mb-4 flex items-center" role="alert">
+                <WifiOff className="h-4 w-4 mr-2" />
+                <span className="text-sm">You are currently offline. Please check your internet connection.</span>
+              </div>
+            )}
+
+            {/* Error Message */}
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded mb-4" role="alert">
+                <div className="flex items-start">
+                  <AlertCircle className="h-4 w-4 mr-2 mt-0.5 flex-shrink-0" />
+                  <div className="text-sm">
+                    <p className="font-medium mb-1">Sign-in Error</p>
+                    <p>{error}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Connection Status */}
+            {!isOffline && !error && (
+              <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded mb-4 hidden" id="connection-success">
+                <div className="flex items-center">
+                  <Wifi className="h-4 w-4 mr-2" />
+                  <span className="text-sm">Connected and ready to sign in</span>
+                </div>
+              </div>
+            )}
             
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
@@ -153,7 +312,7 @@ const StudentSignIn = () => {
                 <Button 
                   type="submit" 
                   className="w-full"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isOffline}
                 >
                   {isSubmitting ? (
                     <>
