@@ -71,19 +71,31 @@ const AdminSignIn = () => {
         setError("User data not found. Please contact support.");
       }
     } catch (error: any) {
-      console.error("Error signing in:", error.message);
+      console.error("Admin sign-in error:", error.code, error.message);
       switch (error.code) {
         case "auth/user-not-found":
-          setError("No user found with this email.");
+          setError("No administrator account found with this email address.");
           break;
         case "auth/wrong-password":
-          setError("Incorrect password. Please try again.");
+          setError("Incorrect password. Please verify your admin credentials.");
           break;
         case "auth/too-many-requests":
-          setError("Too many failed attempts. Please try again later.");
+          setError("Too many failed login attempts. Please wait 15 minutes before trying again.");
+          break;
+        case "auth/invalid-email":
+          setError("Please enter a valid email address format.");
+          break;
+        case "auth/user-disabled":
+          setError("This administrator account has been disabled. Contact system administrator.");
+          break;
+        case "auth/network-request-failed":
+          setError("Network connection failed. Please check your internet connection.");
+          break;
+        case "auth/invalid-credential":
+          setError("Invalid email or password. Please check your admin credentials.");
           break;
         default:
-          setError("An error occurred during sign-in. Please try again.");
+          setError(`Admin login failed: ${error.message || "Please contact technical support."}`);
       }
     } finally {
       setIsSubmitting(false);

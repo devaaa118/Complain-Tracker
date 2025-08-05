@@ -35,6 +35,26 @@ public class UserService {
     }
     public ResponseEntity<?> signup(String email, String password, String name, String role, String department, String studentId, String status, String blockReason) {
         try {
+            // Validate input parameters
+            if (email == null || email.trim().isEmpty()) {
+                return ResponseEntity.status(400).body(Map.of(
+                    "error", "MISSING_EMAIL", 
+                    "message", "Email is required for user registration"
+                ));
+            }
+            if (password == null || password.length() < 6) {
+                return ResponseEntity.status(400).body(Map.of(
+                    "error", "WEAK_PASSWORD", 
+                    "message", "Password must be at least 6 characters long"
+                ));
+            }
+            if (name == null || name.trim().isEmpty()) {
+                return ResponseEntity.status(400).body(Map.of(
+                    "error", "MISSING_NAME", 
+                    "message", "Name is required for user registration"
+                ));
+            }
+
             UserRecord.CreateRequest request = new UserRecord.CreateRequest()
                     .setEmail(email)
                     .setPassword(password)
@@ -48,16 +68,54 @@ public class UserService {
             userData.put("uid", userRecord.getUid());
             userData.put("email", email);
             userData.put("name", name);
-            userData.put("role", role);
-            userData.put("department", department);
-            userData.put("studentId", studentId);
-            userData.put("status", status);
-            userData.put("blockReason", blockReason);
-            db.collection("users").document(userRecord.getUid()).set(userData);
+            userData.put("role", role != null ? role : "student");
+            userData.put("department", department != null ? department : "");
+            userData.put("studentId", studentId != null ? studentId : "");
+            userData.put("status", status != null ? status : "active");
+            userData.put("blockReason", blockReason != null ? blockReason : "");
+            userData.put("createdAt", new java.util.Date());
+            
+            db.collection("users").document(userRecord.getUid()).set(userData).get();
 
-            return ResponseEntity.ok(userData);
+            return ResponseEntity.ok(Map.of(
+                "message", "User registered successfully",
+                "user", userData
+            ));
+            
         } catch (FirebaseAuthException e) {
-            return ResponseEntity.status(400).body(e.getMessage());
+            String errorCode = e.getErrorCode();
+            String errorMessage;
+            int statusCode = 400;
+            
+            switch (errorCode) {
+                case "EMAIL_ALREADY_EXISTS":
+                    errorMessage = "An account with this email address already exists.";
+                    statusCode = 409; // Conflict
+                    break;
+                case "INVALID_EMAIL":
+                    errorMessage = "The provided email address is invalid.";
+                    break;
+                case "WEAK_PASSWORD":
+                    errorMessage = "The password is too weak. Please choose a stronger password.";
+                    break;
+                case "INVALID_PASSWORD":
+                    errorMessage = "The password is invalid. It must be at least 6 characters long.";
+                    break;
+                default:
+                    errorMessage = "Failed to create user account: " + e.getMessage();
+                    statusCode = 500;
+            }
+            
+            return ResponseEntity.status(statusCode).body(Map.of(
+                "error", errorCode,
+                "message", errorMessage
+            ));
+            
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of(
+                "error", "USER_CREATION_FAILED",
+                "message", "Unexpected error during user registration: " + e.getMessage()
+            ));
         }
     }
 
@@ -78,7 +136,10 @@ public class UserService {
             userData.put("status", "active");
             userData.put("blockReason", "");
             db.collection("users").document(uid).set(userData);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            System.err.println("Failed to upsert user data for uid " + uid + ": " + e.getMessage());
+            // Log the error but don't throw - this is a non-critical operation during login
+        }
     }
 
     public ResponseEntity<?> signin(String email, String password) {

@@ -193,9 +193,32 @@ const AuthContextProvider: React.FC<{ children: React.ReactNode }> = ({
 
       toast.success("Account created successfully!");
       return true;
-    } catch (error) {
+    } catch (error: any) {
       console.error("Sign up error:", error);
-      toast.error("An error occurred during sign-up.");
+      
+      // Handle specific Firebase errors
+      switch (error.code) {
+        case "auth/email-already-in-use":
+          toast.error("An account with this email already exists. Please sign in instead.");
+          break;
+        case "auth/invalid-email":
+          toast.error("Please enter a valid email address.");
+          break;
+        case "auth/weak-password":
+          toast.error("Password is too weak. Please choose a stronger password (at least 6 characters).");
+          break;
+        case "auth/operation-not-allowed":
+          toast.error("Email/password accounts are not enabled. Please contact support.");
+          break;
+        case "auth/network-request-failed":
+          toast.error("Network error. Please check your internet connection and try again.");
+          break;
+        case "auth/too-many-requests":
+          toast.error("Too many requests. Please wait a moment and try again.");
+          break;
+        default:
+          toast.error(`Sign-up failed: ${error.message || "Please try again."}`);
+      }
       return false;
     } finally {
       setIsLoading(false);
